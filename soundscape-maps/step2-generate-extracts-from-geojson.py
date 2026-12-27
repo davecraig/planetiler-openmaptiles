@@ -62,6 +62,51 @@ def feature_to_region_geojson(feat: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         return {"type": "Feature", "properties": feat.get("properties", {}), "geometry": geom}
     return None
 
+def extract_name(feat: Dict[str, Any], idx: int) -> str:
+    """What to call a feature's extract: "Portland-US", or just the name for a country."""
+    props = feat.get("properties")
+    name = props.get("name") if isinstance(props, dict) else None
+    if name is None:
+        return str(feat.get("id", f"feature_{idx+1}"))
+    country = props.get("iso_a2")
+    if props.get("feature_type") == "country" or country is None:
+        return str(name)
+    return f"{name}-{country}"
+
+def position_tag(feat: Dict[str, Any]) -> str:
+    """The middle of a feature's area to the nearest degree, e.g. "44n-70w"."""
+    points = []
+    def collect(coordinates):
+        if isinstance(coordinates[0], (int, float)):
+            points.append(coordinates)
+        else:
+            for c in coordinates:
+                collect(c)
+    collect(feat["geometry"]["coordinates"])
+    lon, lat = (round((min(p[i] for p in points) + max(p[i] for p in points)) / 2) for i in (0, 1))
+    return f"{abs(lat)}{'n' if lat >= 0 else 's'}-{abs(lon)}{'e' if lon >= 0 else 'w'}"
+
+def extract_filenames(features: List[Dict[str, Any]], prefix: str, suffix: str) -> List[str]:
+    """
+    A different filename for every feature. Places can share a name: there's a Portland in Oregon
+    and in Maine. The first keeps the plain name, so that it still matches the copies people have
+    already downloaded, and the others have their position added. A position, unlike a number,
+    stays with the place if the order of the features changes.
+    """
+    filenames: List[str] = []
+    used = set()
+    for idx, feat in enumerate(features):
+        name = extract_name(feat, idx)
+        filename = slugify(prefix + name + suffix)
+        if filename in used and feature_to_region_geojson(feat) is not None:
+            filename = slugify(f"{prefix}{name}-{position_tag(feat)}{suffix}")
+        if filename in used:
+            sys.stderr.write(f"ERROR: more than one extract would be called {filename}\n")
+            sys.exit(1)
+        used.add(filename)
+        filenames.append(filename + ".pmtiles")
+    return filenames
+
 def read_soundscape_schema(input_tiles: str) -> int:
     """
     The "soundscape:schema" version that OpenMapTilesProfile writes into the metadata of the
@@ -199,29 +244,10 @@ def main():
     skipped = 0
 
     augmented_features = []
+    filenames = extract_filenames(features, args.prefix, args.suffix)
 
     for idx, feat in enumerate(features):
-        # Determine a filename for the extract
-        filename = None
-        if isinstance(feat.get("properties"), dict):
-            t = feat["properties"].get("feature_type")
-            v = feat["properties"].get("name")
-            if t == "country":
-                if v is not None:
-                    filename = str(v)
-            else:
-                c = feat["properties"].get("iso_a2")
-                if v is not None:
-                    if c is not None:
-                        filename = str(v) + "-" + str(c)
-                    else:
-                        filename = str(v)
-
-        if filename is None:
-            filename = str(feat.get("id", f"feature_{idx+1}"))
-
-        filename = slugify(args.prefix + filename + args.suffix)
-        filename += ".pmtiles"
+        filename = filenames[idx]
         out_path = os.path.join(args.outdir, filename)
 
         # Prepare region GeoJSON if polygonal
