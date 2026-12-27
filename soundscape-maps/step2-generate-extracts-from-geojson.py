@@ -33,6 +33,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 POLY_TYPES = {"Polygon", "MultiPolygon"}
@@ -80,18 +81,28 @@ def read_metadata(path: str) -> Dict[str, Any]:
                             capture_output=True, text=True, check=True)
     return json.loads(result.stdout)
 
-def embed_manifest_entry(path: str, entry: Dict[str, Any]) -> int:
+def embed_manifest_entry(path: str, entry: Dict[str, Any], newly_cut: bool) -> int:
     """
     Store an extract's manifest entry in its own metadata, as "soundscape:extract". People pass
     extracts on to each other through messaging apps, some of which rename the file, and import
     them where the manifest can't be downloaded. This is how the app then knows what the extract
     is: its name, cities, area and filename. The tiles are left as they are.
+
+    Also sets "created" in the entry, for the manifest too: when the extract was cut. An extract
+    from an earlier run keeps the time it has, or gets the file's own if it has none.
     """
     try:
         metadata = read_metadata(path)
     except (subprocess.CalledProcessError, ValueError) as e:
         sys.stderr.write(f"ERROR: can't read the metadata of {path}: {e}\n")
         return 1
+    created = None
+    if not newly_cut:
+        created = metadata.get(EXTRACT_KEY, {}).get("properties", {}).get("created")
+    if created is None:
+        cut_at = datetime.fromtimestamp(os.path.getmtime(path), timezone.utc)
+        created = cut_at.strftime("%Y-%m-%dT%H:%M:%SZ")
+    entry["properties"]["created"] = created
     if metadata.get(EXTRACT_KEY) == entry:
         return 0
     metadata[EXTRACT_KEY] = entry
@@ -117,7 +128,7 @@ def run_extract_region(
 ) -> int:
     if os.path.isfile(out_path):
         # Already cut by an earlier run, but perhaps before the entry was stored or changed.
-        return embed_manifest_entry(out_path, manifest_entry)
+        return embed_manifest_entry(out_path, manifest_entry, newly_cut=False)
 
     # Only given its final name once it is complete, as the next run doesn't cut it again.
     partial_path = out_path.removesuffix(".pmtiles") + ".partial.pmtiles"
@@ -135,7 +146,7 @@ def run_extract_region(
             cmd.extend(extra_args)
         code = subprocess.run(cmd).returncode
         if code == 0:
-            code = embed_manifest_entry(partial_path, manifest_entry)
+            code = embed_manifest_entry(partial_path, manifest_entry, newly_cut=True)
         if code == 0:
             os.replace(partial_path, out_path)
         return code
