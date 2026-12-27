@@ -11,6 +11,8 @@ feature indicating the size of the generated extract.
 Notes:
   - Only Polygon/MultiPolygon geometries are extracted with --region.
     Non-polygon features are preserved in the output GeoJSON; their size is set to 0 or null.
+  - Each extract also carries its own manifest entry in its metadata, as "soundscape:extract".
+    Running this again on extracts from before that adds it without cutting them again.
   - Requires a *clustered* source PMTiles for efficient extract.
 
 Usage:
@@ -34,6 +36,9 @@ import tempfile
 from typing import Any, Dict, List, Optional
 
 POLY_TYPES = {"Polygon", "MultiPolygon"}
+
+# The metadata key for an extract's own manifest entry. The app reads it: see OfflineMapManager.
+EXTRACT_KEY = "soundscape:extract"
 
 def slugify(value: str, max_len: int = 80) -> str:
     v = value.strip().lower()
@@ -70,35 +75,76 @@ def read_soundscape_schema(input_tiles: str) -> int:
     except (ValueError, TypeError, AttributeError):
         return 0
 
+def read_metadata(path: str) -> Dict[str, Any]:
+    result = subprocess.run(["./pmtiles", "show", path, "--metadata"],
+                            capture_output=True, text=True, check=True)
+    return json.loads(result.stdout)
+
+def embed_manifest_entry(path: str, entry: Dict[str, Any]) -> int:
+    """
+    Store an extract's manifest entry in its own metadata, as "soundscape:extract". People pass
+    extracts on to each other through messaging apps, some of which rename the file, and import
+    them where the manifest can't be downloaded. This is how the app then knows what the extract
+    is: its name, cities, area and filename. The tiles are left as they are.
+    """
+    try:
+        metadata = read_metadata(path)
+    except (subprocess.CalledProcessError, ValueError) as e:
+        sys.stderr.write(f"ERROR: can't read the metadata of {path}: {e}\n")
+        return 1
+    if metadata.get(EXTRACT_KEY) == entry:
+        return 0
+    metadata[EXTRACT_KEY] = entry
+    with tempfile.NamedTemporaryFile(mode="w", suffix=".json", encoding="utf-8", delete=False) as tf:
+        json.dump(metadata, tf, ensure_ascii=False)
+        temp_path = tf.name
+    try:
+        # pmtiles edit writes to this file, and refuses to start if a killed run left one behind
+        if os.path.exists(path + ".tmp"):
+            os.unlink(path + ".tmp")
+        return subprocess.run(["./pmtiles", "edit", path, f"--metadata={temp_path}"]).returncode
+    finally:
+        os.unlink(temp_path)
+
 def run_extract_region(
     input_tiles: str,
     out_path: str,
     region_geojson_obj: Dict[str, Any],
+    manifest_entry: Dict[str, Any],
     min_zoom: Optional[int],
     max_zoom: Optional[int],
     extra_args: Optional[List[str]],
 ) -> int:
     if os.path.isfile(out_path):
-        return 0
+        # Already cut by an earlier run, but perhaps before the entry was stored or changed.
+        return embed_manifest_entry(out_path, manifest_entry)
 
+    # Only given its final name once it is complete, as the next run doesn't cut it again.
+    partial_path = out_path.removesuffix(".pmtiles") + ".partial.pmtiles"
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     with tempfile.NamedTemporaryFile(mode="w", suffix=".geojson", delete=False) as tf:
         json.dump(region_geojson_obj, tf)
         temp_path = tf.name
     try:
-        cmd = ["./pmtiles", "extract", input_tiles, out_path, f"--region={temp_path}"]
+        cmd = ["./pmtiles", "extract", input_tiles, partial_path, f"--region={temp_path}"]
         if min_zoom is not None:
             cmd.append(f"--min-zoom={min_zoom}")
         if max_zoom is not None:
             cmd.append(f"--max-zoom={max_zoom}")
         if extra_args:
             cmd.extend(extra_args)
-        return subprocess.run(cmd).returncode
+        code = subprocess.run(cmd).returncode
+        if code == 0:
+            code = embed_manifest_entry(partial_path, manifest_entry)
+        if code == 0:
+            os.replace(partial_path, out_path)
+        return code
     finally:
-        try:
-            os.unlink(temp_path)
-        except Exception:
-            pass
+        for path in (temp_path, partial_path):
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
 
 def main():
     ap = argparse.ArgumentParser(description="Extract per-feature PMTiles using --region and write sizes back to a new GeoJSON.")
@@ -170,6 +216,17 @@ def main():
         # Prepare region GeoJSON if polygonal
         region = feature_to_region_geojson(feat)
 
+        # The manifest entry, on a deep-ish copy
+        new_feat = {
+            "type": "Feature",
+            "geometry": feat.get("geometry"),
+            "properties": dict(feat.get("properties", {})),
+        }
+        if "id" in feat:
+            new_feat["id"] = feat["id"]
+        new_feat["properties"]["filename"] = filename
+        new_feat["properties"]["schema"] = schema
+
         size_value: Optional[int] = None
         ran = False
 
@@ -184,6 +241,7 @@ def main():
                 input_tiles=args.input_tiles,
                 out_path=out_path,
                 region_geojson_obj=region,
+                manifest_entry=new_feat,
                 min_zoom=args.min_zoom,
                 max_zoom=args.max_zoom,
                 extra_args=(args.extra or []),
@@ -197,19 +255,8 @@ def main():
                 failures += 1
                 print(f"  - ERROR: pmtiles exited with code {code}")
 
-        # Add/merge the size property on a deep-ish copy
-        new_feat = {
-            "type": "Feature",
-            "geometry": feat.get("geometry"),
-            "properties": dict(feat.get("properties", {})),
-        }
-        if "id" in feat:
-            new_feat["id"] = feat["id"]
-
-        # Set size and filename
+        # The extract's own copy of the entry was written before its size was known
         new_feat["properties"]["extract-size"] = int(size_value)
-        new_feat["properties"]["filename"] = filename
-        new_feat["properties"]["schema"] = schema
 
         augmented_features.append(new_feat)
 
