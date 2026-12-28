@@ -871,10 +871,11 @@ public class Transportation implements
   }
 
   /**
-   * Soundscape: the OSM tags describing a crossing, passed through as they are, on crossing points and on crossing
-   * ways alike. {@code crossing_ref} is the UK kind of crossing (zebra, pelican, puffin, toucan) and
-   * {@code crossing:signals} the newer tag for whether it has lights. {@code traffic_signals:vibration} (a spinning cone
-   * under the button) and {@code traffic_signals:arrow} (a tactile arrow on the box) say what a blind walker can feel.
+   * Soundscape: the OSM tags describing a crossing, passed through as they are, on crossing points and on crossing ways
+   * alike. {@code crossing_ref} is the UK kind of crossing (zebra, pelican, puffin, toucan) and
+   * {@code crossing:signals} the newer tag for whether it has lights. {@code traffic_signals:vibration} (a spinning
+   * cone under the button) and {@code traffic_signals:arrow} (a tactile arrow on the box) say what a blind walker can
+   * feel.
    */
   private static final List<String> CROSSING_DETAIL_TAGS = List.of(
     "button_operated", "crossing:island", "crossing:markings", "crossing:signals", "crossing_ref", "kerb",
@@ -882,17 +883,20 @@ public class Transportation implements
   );
 
   /**
-   * Soundscape: a railway crossed on foot - {@code railway=crossing}, a path over it, or {@code railway=level_crossing},
-   * a road over it, which someone walking along that road's pavement crosses too. A node also tagged
-   * {@code highway=crossing} already comes through {@link #process}, so isn't added twice; {@link #addCrossing} marks
-   * either with its {@code railway} value, which tells the app which of the two it is.
+   * Soundscape: a railway crossed on foot - {@code railway=crossing}, a path over it, or
+   * {@code railway=level_crossing}, a road over it, which someone walking along that road's pavement crosses too, and
+   * the same two for trams, {@code tram_crossing} and {@code tram_level_crossing}. These are
+   * {@code class=railway_crossing}, as versions of the app that don't know about them would call out a
+   * {@code class=crossing} as a road crossing, once for each track. A node also tagged {@code highway=crossing} already
+   * comes through {@link #process} as {@code class=crossing}, so isn't added twice; {@link #addCrossing} marks either
+   * with its {@code railway} value, which tells the app which kind it is.
    */
   static boolean isRailwayCrossing(SourceFeature feature) {
     return feature.isPoint() && isRailwayCrossingValue(feature) && !feature.hasTag("highway", "crossing");
   }
 
   private static boolean isRailwayCrossingValue(SourceFeature source) {
-    return source.hasTag("railway", "crossing", "level_crossing");
+    return source.hasTag("railway", "crossing", "level_crossing", "tram_crossing", "tram_level_crossing");
   }
 
   /**
@@ -905,11 +909,12 @@ public class Transportation implements
   );
 
   /**
-   * Soundscape: a kerb node, mapped on the footway either side of a crossing rather than on the crossing itself - so the
-   * crossing point often says nothing of its kerbs, or tactile paving, and these do. A {@code barrier=kerb} node, or an
-   * older one with only {@code kerb=*}. That tag also turns up on bus stops and platforms, for the height of the kerb
-   * the bus pulls up to, so a {@code kerb=*} node that is anything else isn't taken. A crossing node keeps its kerb as
-   * an attribute - see {@link #addCrossing} - so isn't one either. A kerb drawn as a line along a road isn't taken.
+   * Soundscape: a kerb node, mapped on the footway either side of a crossing rather than on the crossing itself - so
+   * the crossing point often says nothing of its kerbs, or tactile paving, and these do. A {@code barrier=kerb} node,
+   * or an older one with only {@code kerb=*}. That tag also turns up on bus stops and platforms, for the height of the
+   * kerb the bus pulls up to, so a {@code kerb=*} node that is anything else isn't taken. A crossing node keeps its
+   * kerb as an attribute - see {@link #addCrossing} - so isn't one either. A kerb drawn as a line along a road isn't
+   * taken.
    */
   static boolean isKerb(SourceFeature feature) {
     if (!feature.isPoint() || feature.hasTag("highway", "crossing")) {
@@ -938,7 +943,7 @@ public class Transportation implements
   private void addCrossing(SourceFeature source, String crossing, long layer, FeatureCollector features) {
     var feature = features.point(LAYER_NAME)
       .setBufferPixels(BUFFER_SIZE)
-      .setAttr(Fields.CLASS, "crossing")
+      .setAttr(Fields.CLASS, isRailwayCrossing(source) ? "railway_crossing" : "crossing")
       .setAttr(Fields.LAYER, nullIfLong(layer, 0))
       .setAttr("crossing", crossing)
       .setSortKeyDescending(source.getWayZorder())

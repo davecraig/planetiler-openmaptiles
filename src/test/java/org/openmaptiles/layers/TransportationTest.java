@@ -373,7 +373,7 @@ class TransportationTest extends AbstractLayerTest {
     assertFeatures(14, List.of(Map.of(
       "_layer", "transportation",
       "_type", "point",
-      "class", "crossing",
+      "class", "railway_crossing",
       "railway", "crossing",
       "crossing", "<null>",
       "crossing:barrier", "half",
@@ -398,7 +398,7 @@ class TransportationTest extends AbstractLayerTest {
     ))));
     // A road crossing a railway, which its pavement crosses too
     assertFeatures(14, List.of(Map.of(
-      "class", "crossing",
+      "class", "railway_crossing",
       "railway", "level_crossing",
       "crossing:barrier", "full",
       "crossing:light", "yes"
@@ -407,6 +407,17 @@ class TransportationTest extends AbstractLayerTest {
       "crossing:barrier", "full",
       "crossing:light", "yes"
     ))));
+    // Trams have their own values for the same two
+    for (String tram : List.of("tram_crossing", "tram_level_crossing")) {
+      assertFeatures(14, List.of(Map.of(
+        "class", "railway_crossing",
+        "railway", tram,
+        "crossing:light", "yes"
+      )), process(pointFeature(Map.of(
+        "railway", tram,
+        "crossing:light", "yes"
+      ))));
+    }
     // A road crossing doesn't get the rail tags
     assertFeatures(14, List.of(Map.of(
       "class", "crossing",
