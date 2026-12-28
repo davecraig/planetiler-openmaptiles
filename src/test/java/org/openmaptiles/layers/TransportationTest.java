@@ -259,6 +259,253 @@ class TransportationTest extends AbstractLayerTest {
   }
 
   @Test
+  void testCrossingNode() {
+    assertFeatures(14, List.of(Map.of(
+      "_layer", "transportation",
+      "_type", "point",
+      "class", "crossing",
+      "crossing", "traffic_signals",
+      "button_operated", "yes",
+      "tactile_paving", "yes",
+      "_minzoom", 14
+    )), process(pointFeature(Map.of(
+      "highway", "crossing",
+      "crossing", "traffic_signals",
+      "button_operated", "yes",
+      "tactile_paving", "yes"
+    ))));
+  }
+
+  @Test
+  void testCrossingNodeDetail() {
+    assertFeatures(14, List.of(Map.of(
+      "class", "crossing",
+      "crossing", "traffic_signals",
+      "crossing_ref", "puffin",
+      "crossing:signals", "yes",
+      "traffic_signals:vibration", "yes",
+      "traffic_signals:arrow", "yes",
+      "kerb:height", "0.02"
+    )), process(pointFeature(Map.of(
+      "highway", "crossing",
+      "crossing", "traffic_signals",
+      "crossing_ref", "puffin",
+      "crossing:signals", "yes",
+      "traffic_signals:vibration", "yes",
+      "traffic_signals:arrow", "yes",
+      "kerb:height", "0.02"
+    ))));
+  }
+
+  @Test
+  void testCrossingWay() {
+    assertFeatures(14, List.of(Map.of(
+      "_layer", "transportation",
+      "class", "path",
+      "footway", "crossing",
+      "crossing", "uncontrolled",
+      "crossing_ref", "zebra",
+      "crossing:markings", "zebra",
+      "tactile_paving", "yes",
+      "button_operated", "<null>"
+    )), process(lineFeature(Map.of(
+      "highway", "footway",
+      "footway", "crossing",
+      "crossing", "uncontrolled",
+      "crossing_ref", "zebra",
+      "crossing:markings", "zebra",
+      "tactile_paving", "yes"
+    ))));
+    // Max zoom only
+    assertFeatures(13, List.of(Map.of(
+      "footway", "<null>",
+      "crossing", "<null>",
+      "tactile_paving", "<null>"
+    )), process(lineFeature(Map.of(
+      "highway", "footway",
+      "footway", "crossing",
+      "crossing", "uncontrolled",
+      "tactile_paving", "yes"
+    ))));
+    // A cycle track or path crossing a road is tagged under its own key
+    assertFeatures(14, List.of(Map.of(
+      "class", "path",
+      "subclass", "cycleway",
+      "crossing", "traffic_signals",
+      "button_operated", "yes"
+    )), process(lineFeature(Map.of(
+      "highway", "cycleway",
+      "cycleway", "crossing",
+      "crossing", "traffic_signals",
+      "button_operated", "yes"
+    ))));
+    assertFeatures(14, List.of(Map.of(
+      "class", "path",
+      "subclass", "path",
+      "crossing", "unmarked"
+    )), process(lineFeature(Map.of(
+      "highway", "path",
+      "path", "crossing",
+      "crossing", "unmarked"
+    ))));
+    // cycleway=* on a road is its cycle lanes, not a crossing
+    assertFeatures(14, List.of(Map.of(
+      "class", "minor",
+      "crossing", "<null>"
+    )), process(lineFeature(Map.of(
+      "highway", "residential",
+      "cycleway", "crossing",
+      "crossing", "uncontrolled"
+    ))));
+    // A footway that isn't a crossing doesn't get the tags
+    assertFeatures(14, List.of(Map.of(
+      "footway", "sidewalk",
+      "tactile_paving", "<null>"
+    )), process(lineFeature(Map.of(
+      "highway", "footway",
+      "footway", "sidewalk",
+      "tactile_paving", "yes"
+    ))));
+  }
+
+  @Test
+  void testRailwayCrossingNode() {
+    assertFeatures(14, List.of(Map.of(
+      "_layer", "transportation",
+      "_type", "point",
+      "class", "crossing",
+      "railway", "crossing",
+      "crossing", "<null>",
+      "crossing:barrier", "half",
+      "crossing:bell", "yes",
+      "tactile_paving", "yes",
+      "_minzoom", 14
+    )), process(pointFeature(Map.of(
+      "railway", "crossing",
+      "crossing:barrier", "half",
+      "crossing:bell", "yes",
+      "tactile_paving", "yes"
+    ))));
+    // Also tagged highway=crossing: one crossing, not two, still marked as over a railway
+    assertFeatures(14, List.of(Map.of(
+      "class", "crossing",
+      "railway", "crossing",
+      "crossing", "uncontrolled"
+    )), process(pointFeature(Map.of(
+      "highway", "crossing",
+      "railway", "crossing",
+      "crossing", "uncontrolled"
+    ))));
+    // A road crossing a railway, which its pavement crosses too
+    assertFeatures(14, List.of(Map.of(
+      "class", "crossing",
+      "railway", "level_crossing",
+      "crossing:barrier", "full",
+      "crossing:light", "yes"
+    )), process(pointFeature(Map.of(
+      "railway", "level_crossing",
+      "crossing:barrier", "full",
+      "crossing:light", "yes"
+    ))));
+    // A road crossing doesn't get the rail tags
+    assertFeatures(14, List.of(Map.of(
+      "class", "crossing",
+      "railway", "<null>",
+      "crossing:barrier", "<null>"
+    )), process(pointFeature(Map.of(
+      "highway", "crossing",
+      "crossing", "uncontrolled",
+      "crossing:barrier", "no"
+    ))));
+  }
+
+  @Test
+  void testKerbNode() {
+    assertFeatures(14, List.of(Map.of(
+      "_layer", "transportation",
+      "_type", "point",
+      "class", "kerb",
+      "kerb", "lowered",
+      "kerb:height", "0.03",
+      "tactile_paving", "yes",
+      "_minzoom", 14
+    )), process(pointFeature(Map.of(
+      "barrier", "kerb",
+      "kerb", "lowered",
+      "kerb:height", "0.03",
+      "tactile_paving", "yes"
+    ))));
+    // No kerb=* is a kerb of unknown kind
+    assertFeatures(14, List.of(Map.of(
+      "class", "kerb",
+      "kerb", "<null>"
+    )), process(pointFeature(Map.of(
+      "barrier", "kerb"
+    ))));
+    // Older tagging, with only kerb=*
+    assertFeatures(14, List.of(Map.of(
+      "class", "kerb",
+      "kerb", "flush"
+    )), process(pointFeature(Map.of(
+      "kerb", "flush"
+    ))));
+    // kerb=* on a bus stop is the kerb the bus pulls up to
+    assertFeatures(14, List.of(Map.of(
+      "_layer", "poi"
+    )), process(pointFeature(Map.of(
+      "highway", "bus_stop",
+      "kerb", "raised"
+    ))));
+    // A crossing keeps its kerb as an attribute rather than becoming a kerb too
+    assertFeatures(14, List.of(Map.of(
+      "class", "crossing",
+      "kerb", "lowered"
+    )), process(pointFeature(Map.of(
+      "highway", "crossing",
+      "barrier", "kerb",
+      "kerb", "lowered"
+    ))));
+  }
+
+  @Test
+  void testBareCrossingNode() {
+    // No crossing=* says nothing about the kind of crossing, but there still is one
+    assertFeatures(14, List.of(Map.of(
+      "_layer", "transportation",
+      "_type", "point",
+      "class", "crossing",
+      "crossing", "<null>",
+      "_minzoom", 14
+    )), process(pointFeature(Map.of(
+      "highway", "crossing"
+    ))));
+  }
+
+  @Test
+  void testTrafficSignalsCrossingNode() {
+    assertFeatures(14, List.of(Map.of(
+      "_layer", "transportation",
+      "_type", "point",
+      "class", "crossing",
+      "crossing", "traffic_signals",
+      "traffic_signals:sound", "yes",
+      "_minzoom", 14
+    )), process(pointFeature(Map.of(
+      "highway", "traffic_signals",
+      "crossing", "traffic_signals",
+      "traffic_signals:sound", "yes"
+    ))));
+    // Signals with no crossing, or which say there is none, aren't one
+    assertFeatures(14, List.of(), process(pointFeature(Map.of(
+      "highway", "traffic_signals"
+    ))));
+    assertFeatures(14, List.of(), process(pointFeature(Map.of(
+      "highway", "traffic_signals",
+      "crossing", "no"
+    ))));
+  }
+
+  @Test
   void testRailwayStopNode() {
     // railway=stop sits on the line itself, at the point a train actually stops - unlike a
     // railway=station point, which is a place beside the tracks that lines can run past without

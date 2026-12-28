@@ -713,6 +713,9 @@ public class Transportation implements
       if (SIDEWALK_ROAD_CLASSES.contains(highwayClass)) {
         setSidewalkAttrs(feature, element.source());
       }
+      if (isCrossingWay(highway, element.footway(), element.source())) {
+        setCrossingWayAttrs(feature, element.source());
+      }
       setActiveRouteAttrs(feature, element.source());
     }
   }
@@ -841,25 +844,138 @@ public class Transportation implements
     }
   }
 
+  /**
+   * A crossing point, at max zoom only. Every {@code highway=crossing} node is one, including a bare one with no
+   * {@code crossing=*}: lots of crossings are mapped like that, and knowing there is a crossing at all is most of what
+   * a walker needs. Its {@code crossing} attribute is then absent, which means unknown. A node with a
+   * {@code crossing=*} value and some other highway tag is kept as before. The {@code highway=traffic_signals} nodes
+   * that are crossings come from {@link #processAllOsm}, as that tag is in no OpenMapTiles mapping.
+   */
   @Override
   public void process(Tables.OsmHighwayPoint element, FeatureCollector features) {
-    long id = element.source().id();
-    String crossing = element.crossing();
-    if ((crossing != null) && !crossing.isEmpty()) {
-      String ref = element.ref();
-      features.point(LAYER_NAME)
-        .setBufferPixels(BUFFER_SIZE)
-        .setAttr(Fields.CLASS, "crossing")
-        .setAttr(Fields.LAYER, nullIfLong(element.layer(), 0))
-        .setAttr("crossing", crossing)
-        .setAttr("button_operated", element.source().getTag("button_operated"))
-        .setAttr("crossing:island", element.source().getTag("crossing:island"))
-        .setAttr("crossing:markings", element.source().getTag("crossing:markings"))
-        .setAttr("kerb", element.source().getTag("kerb"))
-        .setAttr("tactile_paving", element.source().getTag("tactile_paving"))
-        .setAttr("traffic_signals:sound", element.source().getTag("traffic_signals:sound"))
-        .setSortKeyDescending(element.zOrder())
-        .setMinZoom(config.maxzoom());
+    String crossing = nullIfEmpty(element.crossing());
+    if (crossing != null || "crossing".equals(element.highway())) {
+      addCrossing(element.source(), crossing, element.layer(), features);
+    }
+  }
+
+  /**
+   * Soundscape: a crossing mapped on the signals node itself - {@code highway=traffic_signals} with {@code crossing=*}
+   * - rather than on a {@code highway=crossing} node. Common at signalled junctions, which are the crossings with a
+   * button and a sound. {@code crossing=no} says there is no crossing at these signals, so isn't one.
+   */
+  static boolean isTrafficSignalsCrossing(SourceFeature feature) {
+    String crossing = nullIfEmpty(feature.getString("crossing"));
+    return feature.isPoint() && feature.hasTag("highway", "traffic_signals") && crossing != null &&
+      !"no".equals(crossing);
+  }
+
+  /**
+   * Soundscape: the OSM tags describing a crossing, passed through as they are, on crossing points and on crossing
+   * ways alike. {@code crossing_ref} is the UK kind of crossing (zebra, pelican, puffin, toucan) and
+   * {@code crossing:signals} the newer tag for whether it has lights. {@code traffic_signals:vibration} (a spinning cone
+   * under the button) and {@code traffic_signals:arrow} (a tactile arrow on the box) say what a blind walker can feel.
+   */
+  private static final List<String> CROSSING_DETAIL_TAGS = List.of(
+    "button_operated", "crossing:island", "crossing:markings", "crossing:signals", "crossing_ref", "kerb",
+    "kerb:height", "tactile_paving", "traffic_signals:sound", "traffic_signals:vibration", "traffic_signals:arrow"
+  );
+
+  /**
+   * Soundscape: a railway crossed on foot - {@code railway=crossing}, a path over it, or {@code railway=level_crossing},
+   * a road over it, which someone walking along that road's pavement crosses too. A node also tagged
+   * {@code highway=crossing} already comes through {@link #process}, so isn't added twice; {@link #addCrossing} marks
+   * either with its {@code railway} value, which tells the app which of the two it is.
+   */
+  static boolean isRailwayCrossing(SourceFeature feature) {
+    return feature.isPoint() && isRailwayCrossingValue(feature) && !feature.hasTag("highway", "crossing");
+  }
+
+  private static boolean isRailwayCrossingValue(SourceFeature source) {
+    return source.hasTag("railway", "crossing", "level_crossing");
+  }
+
+  /**
+   * Soundscape: what a rail crossing has to warn of a train - barriers, a bell, lights - whether it's on demand or
+   * staffed, and the St Andrew's cross sign. Only looked for on a rail crossing.
+   */
+  private static final List<String> RAIL_CROSSING_DETAIL_TAGS = List.of(
+    "crossing:barrier", "crossing:bell", "crossing:light", "crossing:activation", "crossing:on_demand",
+    "crossing:saltire", "crossing:supervision"
+  );
+
+  /**
+   * Soundscape: a kerb node, mapped on the footway either side of a crossing rather than on the crossing itself - so the
+   * crossing point often says nothing of its kerbs, or tactile paving, and these do. A {@code barrier=kerb} node, or an
+   * older one with only {@code kerb=*}. That tag also turns up on bus stops and platforms, for the height of the kerb
+   * the bus pulls up to, so a {@code kerb=*} node that is anything else isn't taken. A crossing node keeps its kerb as
+   * an attribute - see {@link #addCrossing} - so isn't one either. A kerb drawn as a line along a road isn't taken.
+   */
+  static boolean isKerb(SourceFeature feature) {
+    if (!feature.isPoint() || feature.hasTag("highway", "crossing")) {
+      return false;
+    }
+    if (feature.hasTag("barrier", "kerb")) {
+      return true;
+    }
+    return !nullOrEmpty(feature.getString("kerb")) && !feature.hasTag("highway") && !feature.hasTag("railway") &&
+      !feature.hasTag("public_transport") && !feature.hasTag("barrier");
+  }
+
+  /** Soundscape: what a kerb node tells someone feeling for it - see {@link #isKerb}. */
+  private static final List<String> KERB_DETAIL_TAGS = List.of("kerb", "kerb:height", "tactile_paving");
+
+  private void addKerb(SourceFeature source, FeatureCollector features) {
+    var feature = features.point(LAYER_NAME)
+      .setBufferPixels(BUFFER_SIZE)
+      .setAttr(Fields.CLASS, "kerb")
+      .setMinZoom(config.maxzoom());
+    for (String tag : KERB_DETAIL_TAGS) {
+      feature.setAttr(tag, source.getTag(tag));
+    }
+  }
+
+  private void addCrossing(SourceFeature source, String crossing, long layer, FeatureCollector features) {
+    var feature = features.point(LAYER_NAME)
+      .setBufferPixels(BUFFER_SIZE)
+      .setAttr(Fields.CLASS, "crossing")
+      .setAttr(Fields.LAYER, nullIfLong(layer, 0))
+      .setAttr("crossing", crossing)
+      .setSortKeyDescending(source.getWayZorder())
+      .setMinZoom(config.maxzoom());
+    for (String tag : CROSSING_DETAIL_TAGS) {
+      feature.setAttr(tag, source.getTag(tag));
+    }
+    if (isRailwayCrossingValue(source)) {
+      feature.setAttr("railway", source.getString("railway"));
+      for (String tag : RAIL_CROSSING_DETAIL_TAGS) {
+        feature.setAttr(tag, source.getTag(tag));
+      }
+    }
+  }
+
+  /**
+   * Soundscape: a crossing drawn as a way of its own ({@code footway=crossing}) - usually where a separately mapped
+   * pavement crosses a side road - carries the same tags as a crossing point, at max zoom only. The node in its middle
+   * is often tagged as well, but not always, and sometimes only the way is. A cycle track or path crossing a road is
+   * tagged the same way under its own key - see {@link #isCrossingWay}.
+   */
+  /**
+   * Soundscape: whether a way is a crossing: {@code footway=crossing}, or {@code cycleway=crossing} on a
+   * {@code highway=cycleway} or {@code path=crossing} on a {@code highway=path} - shared paths a walker uses too. The
+   * last two are only taken on their own highway type, as {@code cycleway=*} on a road describes its cycle lanes.
+   */
+  static boolean isCrossingWay(String highway, String footway, SourceFeature source) {
+    return "crossing".equals(footway) ||
+      ("cycleway".equals(highway) && source.hasTag("cycleway", "crossing")) ||
+      ("path".equals(highway) && source.hasTag("path", "crossing"));
+  }
+
+  private void setCrossingWayAttrs(FeatureCollector.Feature feature, SourceFeature source) {
+    int maxzoom = config.maxzoom();
+    setIfPresent(feature, "crossing", nullIfEmpty(source.getString("crossing")), maxzoom);
+    for (String tag : CROSSING_DETAIL_TAGS) {
+      setIfPresent(feature, tag, nullIfEmpty(source.getString(tag)), maxzoom);
     }
   }
 
@@ -941,10 +1057,22 @@ public class Transportation implements
    * adding one would mean regenerating Tables.java for a node type nothing else needs. Whether a stop node really is on
    * a line is left to the consumer, which has the line geometry to hand and can simply require the point to lie on it -
    * a check this has no cheap way to make, and which is the same check it would need anyway.
+   *
+   * Crossings mapped on a traffic signals node, railway crossings and kerb nodes come through here too, for the same
+   * reason - see {@link #isTrafficSignalsCrossing}, {@link #isRailwayCrossing} and {@link #isKerb}.
    */
   @Override
   public void processAllOsm(SourceFeature feature, FeatureCollector features) {
     if (!feature.isPoint()) {
+      return;
+    }
+    if (isTrafficSignalsCrossing(feature) || isRailwayCrossing(feature)) {
+      Long layer = feature.getLong("layer");
+      addCrossing(feature, nullIfEmpty(feature.getString("crossing")), layer == null ? 0 : layer, features);
+      return;
+    }
+    if (isKerb(feature)) {
+      addKerb(feature, features);
       return;
     }
     String subclass = stopSubclass(feature);
