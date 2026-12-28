@@ -2532,8 +2532,8 @@ class TransportationTest extends AbstractLayerTest {
   }
 
   /**
-   * A stretch of the Dutch walking node network around Ede (OSM relation 21159993): mapped as rwn like a regional route,
-   * with only the junction numbers as its ref. network:type is what says it isn't one.
+   * A stretch of the Dutch walking node network around Ede (OSM relation 21159993): mapped as rwn like a regional
+   * route, with only the junction numbers as its ref. network:type is what says it isn't one.
    */
   @Test
   void testNodeNetworkStretchKeepsItsNetworkType() {

@@ -717,8 +717,8 @@ public class Transportation implements
    * {@code surface} is just paved or unpaved, which makes a compacted gravel path and the grass and dirt paths leaving
    * it all the same - yet that difference is what a walker follows, and what tells which arm of a junction carries on
    * the path they're on. So the OSM values are passed through: {@code surface_raw} (the {@code surface} key is taken),
-   * {@code tracktype}, {@code trail_visibility}, {@code width} in metres and {@code informal}. Roads are left out, being
-   * almost all asphalt.
+   * {@code tracktype}, {@code trail_visibility}, {@code width} in metres and {@code informal}. Roads are left out,
+   * being almost all asphalt.
    */
   private void setPathCharacterAttrs(FeatureCollector.Feature feature, SourceFeature source) {
     int maxzoom = config.maxzoom();

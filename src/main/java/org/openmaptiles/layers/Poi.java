@@ -43,7 +43,6 @@ import static org.openmaptiles.util.Utils.nullOrEmpty;
 
 import com.carrotsearch.hppc.LongIntMap;
 import com.onthegomap.planetiler.FeatureCollector;
-import com.onthegomap.planetiler.reader.SourceFeature;
 import com.onthegomap.planetiler.ForwardingProfile;
 import com.onthegomap.planetiler.VectorTile;
 import com.onthegomap.planetiler.collection.Hppc;
@@ -52,6 +51,7 @@ import com.onthegomap.planetiler.expression.MultiExpression;
 import com.onthegomap.planetiler.geo.GeoUtils;
 import com.onthegomap.planetiler.geo.GeometryException;
 import com.onthegomap.planetiler.reader.SimpleFeature;
+import com.onthegomap.planetiler.reader.SourceFeature;
 import com.onthegomap.planetiler.stats.Stats;
 import com.onthegomap.planetiler.util.Parse;
 import com.onthegomap.planetiler.util.Translations;
@@ -167,11 +167,10 @@ public class Poi implements
   }
 
   /**
-   * Soundscape: waterfalls, which OpenMapTiles leaves out of every layer - waterway=waterfall is a
-   * node on the stream, and the waterway layer is lines only. Somewhere to walk to and something to
-   * hear on the way: Scotland has 893, 240 of them named. Max zoom only, as the app reads it; one
-   * also tagged tourism=* is already a POI from the imposm mapping (usually an attraction), so isn't
-   * added twice. The app knows class=waterfall as a landmark.
+   * Soundscape: waterfalls, which OpenMapTiles leaves out of every layer - waterway=waterfall is a node on the stream,
+   * and the waterway layer is lines only. Somewhere to walk to and something to hear on the way: Scotland has 893, 240
+   * of them named. Max zoom only, as the app reads it; one also tagged tourism=* is already a POI from the imposm
+   * mapping (usually an attraction), so isn't added twice. The app knows class=waterfall as a landmark.
    */
   @Override
   public void processAllOsm(SourceFeature feature, FeatureCollector features) {
