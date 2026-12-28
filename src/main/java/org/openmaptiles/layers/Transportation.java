@@ -211,6 +211,8 @@ public class Transportation implements
   private final Map<String, Integer> MINZOOMS;
   private static final String LIMIT_MERGE_TAG = "__limit_merge";
   private static final String OSM_ID_MERGE_TAG = "__osm_id_merge";
+  private static final String SIDEWALK_LEFT = "sidewalk_left";
+  private static final String SIDEWALK_RIGHT = "sidewalk_right";
   private final AtomicBoolean loggedNoGb = new AtomicBoolean(false);
   // Soundscape: filled during the first pass by preprocessActiveRoute, read once it's over - see activeRouteRoot
   private final Map<Long, List<Long>> activeRouteParents = new ConcurrentHashMap<>();
@@ -708,6 +710,9 @@ public class Transportation implements
       if (FieldValues.CLASS_PATH.equals(highwayClass) || FieldValues.CLASS_TRACK.equals(highwayClass)) {
         setPathCharacterAttrs(feature, element.source());
       }
+      if (SIDEWALK_ROAD_CLASSES.contains(highwayClass)) {
+        setSidewalkAttrs(feature, element.source());
+      }
       setActiveRouteAttrs(feature, element.source());
     }
   }
@@ -731,6 +736,73 @@ public class Transportation implements
       setIfPresent(feature, "width", Math.round(width * 100) / 100d, maxzoom);
     }
     setIfPresent(feature, "informal", source.hasTag("informal", "yes") ? 1 : null, maxzoom);
+  }
+
+  /** Soundscape: the road classes a pavement can run beside - see {@link #setSidewalkAttrs}. */
+  private static final Set<String> SIDEWALK_ROAD_CLASSES = Set.of(
+    FieldValues.CLASS_MOTORWAY, FieldValues.CLASS_TRUNK, FieldValues.CLASS_PRIMARY, FieldValues.CLASS_SECONDARY,
+    FieldValues.CLASS_TERTIARY, FieldValues.CLASS_MINOR, FieldValues.CLASS_SERVICE, FieldValues.CLASS_BUSWAY
+  );
+
+  /**
+   * Soundscape: whether a road has a pavement on each side, at max zoom only, as {@code sidewalk_left} and
+   * {@code sidewalk_right}: {@code yes}, {@code no} or {@code separate} (mapped as a footway of its own). Left and
+   * right are of the way's own direction, which is why a road with different sides isn't merged - see
+   * {@link #postProcess}. An untagged road has neither, which is unknown, not none. Working out where a walk crossed a
+   * road needs this: on a road with no pavements people walk in the road, so which side of it the GPS puts them says
+   * nothing.
+   * <p>
+   * OSM tags this several ways. {@code sidewalk=both|left|right|no|none|separate} gives both sides at once, and
+   * {@code sidewalk=yes} is taken as both. {@code sidewalk:both} overrides it, and {@code sidewalk:left} and
+   * {@code sidewalk:right} override each side.
+   */
+  static String[] sidewalkSides(SourceFeature source) {
+    String left = null;
+    String right = null;
+    String sidewalk = source.getString("sidewalk");
+    if (sidewalk != null) {
+      switch (sidewalk) {
+        case "both", "yes" -> left = right = "yes";
+        case "left" -> {
+          left = "yes";
+          right = "no";
+        }
+        case "right" -> {
+          left = "no";
+          right = "yes";
+        }
+        case "no", "none" -> left = right = "no";
+        case "separate" -> left = right = "separate";
+        default -> {
+        }
+      }
+    }
+    String both = sidewalkSide(source.getString("sidewalk:both"));
+    if (both != null) {
+      left = right = both;
+    }
+    left = coalesce(sidewalkSide(source.getString("sidewalk:left")), left);
+    right = coalesce(sidewalkSide(source.getString("sidewalk:right")), right);
+    return new String[]{left, right};
+  }
+
+  private static String sidewalkSide(String value) {
+    if (value == null) {
+      return null;
+    }
+    return switch (value) {
+      case "yes" -> "yes";
+      case "no", "none" -> "no";
+      case "separate" -> "separate";
+      default -> null;
+    };
+  }
+
+  private void setSidewalkAttrs(FeatureCollector.Feature feature, SourceFeature source) {
+    int maxzoom = config.maxzoom();
+    String[] sides = sidewalkSides(source);
+    setIfPresent(feature, SIDEWALK_LEFT, sides[0], maxzoom);
+    setIfPresent(feature, SIDEWALK_RIGHT, sides[1], maxzoom);
   }
 
   /**
@@ -1027,6 +1099,9 @@ public class Transportation implements
     for (var item : items) {
       var oneway = item.tags().get(Fields.ONEWAY);
       if (oneway instanceof Number n && ONEWAY_VALUES.contains(n.intValue())) {
+        item.tags().put(LIMIT_MERGE_TAG, onewayId++);
+      } else if (!Objects.equals(item.tags().get(SIDEWALK_LEFT), item.tags().get(SIDEWALK_RIGHT))) {
+        // Soundscape: merging can reverse a line, which would swap a road's pavements over
         item.tags().put(LIMIT_MERGE_TAG, onewayId++);
       }
       if (isMaxZoom) {

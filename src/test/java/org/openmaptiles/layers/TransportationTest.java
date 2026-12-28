@@ -97,6 +97,62 @@ class TransportationTest extends AbstractLayerTest {
     ))));
   }
 
+  /** Whether a road has pavements, each side - see setSidewalkAttrs. */
+  @Test
+  void testSidewalksAtMaxZoom() {
+    assertFeatures(14, List.of(Map.of(
+      "_layer", "transportation",
+      "class", "minor",
+      "sidewalk_left", "no",
+      "sidewalk_right", "no"
+    )), process(lineFeature(Map.of("highway", "residential", "sidewalk", "none"))));
+    // Not below max zoom
+    assertFeatures(13, List.of(Map.of(
+      "_layer", "transportation",
+      "sidewalk_left", "<null>",
+      "sidewalk_right", "<null>"
+    )), process(lineFeature(Map.of("highway", "residential", "sidewalk", "no"))));
+
+    assertFeatures(14, List.of(Map.of(
+      "sidewalk_left", "no",
+      "sidewalk_right", "yes"
+    )), process(lineFeature(Map.of("highway", "tertiary", "sidewalk", "right"))));
+    assertFeatures(14, List.of(Map.of(
+      "sidewalk_left", "separate",
+      "sidewalk_right", "separate"
+    )), process(lineFeature(Map.of("highway", "primary", "sidewalk:both", "separate"))));
+    // A side's own tag wins over the tag for both
+    assertFeatures(14, List.of(Map.of(
+      "sidewalk_left", "yes",
+      "sidewalk_right", "no"
+    )), process(lineFeature(Map.of("highway", "residential", "sidewalk", "both", "sidewalk:right", "no"))));
+    assertFeatures(14, List.of(Map.of(
+      "sidewalk_left", "<null>",
+      "sidewalk_right", "yes"
+    )), process(lineFeature(Map.of("highway", "residential", "sidewalk:right", "yes"))));
+
+    // Untagged is unknown, and a path has no pavements of its own
+    assertFeatures(14, List.of(Map.of(
+      "sidewalk_left", "<null>",
+      "sidewalk_right", "<null>"
+    )), process(lineFeature(Map.of("highway", "residential"))));
+    assertFeatures(14, List.of(Map.of(
+      "class", "path",
+      "sidewalk_left", "<null>",
+      "sidewalk_right", "<null>"
+    )), process(lineFeature(Map.of("highway", "footway", "sidewalk", "no"))));
+  }
+
+  @Test
+  void testMergesRoadsUnlessTheirPavementsDiffer() throws GeometryException {
+    String layer = Transportation.LAYER_NAME;
+    testMergesLinestrings(Map.of("class", "minor", "sidewalk_left", "yes", "sidewalk_right", "yes"), layer, 10, 14);
+    testMergesLinestrings(Map.of("class", "minor", "sidewalk_left", "no", "sidewalk_right", "no"), layer, 10, 14);
+    testDoesNotMergeLinestrings(Map.of("class", "minor", "sidewalk_left", "yes", "sidewalk_right", "no"), layer, 10,
+      14);
+    testDoesNotMergeLinestrings(Map.of("class", "minor", "sidewalk_right", "yes"), layer, 10, 14);
+  }
+
   @Test
   void testNamedFootway() {
     FeatureCollector result = process(lineFeature(Map.of(
